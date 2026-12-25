@@ -156,10 +156,10 @@ const PW = 'test-pass-123';
   const xb = Buffer.from(await xr.arrayBuffer());
   ok(xr.status === 200 && xb.slice(0, 2).toString() === 'PK', 'Excel downloads');
   const ExcelJS = require('exceljs'); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(xb);
-  ok(wb.getWorksheet('All farmers').rowCount === 9, 'Excel has 8 farmers + header (got ' + wb.getWorksheet('All farmers').rowCount + ')');
-  const sheetN = n => wb.getWorksheet(n).rowCount - 1;
-  { const r2 = wb.getWorksheet('All farmers').getRow(2); ok(r2.getCell(1).value === 1 && String(r2.getCell(2).value).startsWith('PD') && String(r2.getCell(3).value).length > 0 && r2.getCell(6).value != null, 'Excel row has S.No, name, age and PD number'); }
-  ok(sheetN('Active') + sheetN('Inactive') + sheetN('Dropout') === 8 && ['Summary', 'Employees'].every(n => wb.getWorksheet(n)), 'Excel has Active / Inactive / Dropout / Employees sheets that add up (' + sheetN('Active') + '+' + sheetN('Inactive') + '+' + sheetN('Dropout') + ')');
+  ok(wb.getWorksheet('All farmers').rowCount === 13, 'Excel has 4 heading rows + header + 8 farmers (got ' + wb.getWorksheet('All farmers').rowCount + ')');
+  const sheetN = n => { const w = wb.getWorksheet(n); const k = w.rowCount - 5; return k === 1 && w.getRow(6).getCell(3).value === 'No farmers' ? 0 : k; };
+  { const r2 = wb.getWorksheet('All farmers').getRow(6); ok(String(wb.getWorksheet('All farmers').getCell(2, 1).value).includes('Unit: Narsipatnam'), 'Excel heading shows the unit'); ok(r2.getCell(1).value === 1 && String(r2.getCell(2).value).startsWith('PD') && String(r2.getCell(3).value).length > 0 && r2.getCell(6).value != null, 'Excel row has S.No, name, age and PD number'); }
+  ok(sheetN('Active') + sheetN('Inactive') + sheetN('Dropout') === 8 && ['Summary', 'Employees'].every(n => wb.getWorksheet(n)) && wb.worksheets[0].name === 'All farmers', 'Excel has Active / Inactive / Dropout / Employees sheets that add up (' + sheetN('Active') + '+' + sheetN('Inactive') + '+' + sheetN('Dropout') + ')');
   ok((await call('POST', '/dl-token', { path: '/reports/export' }, LK)).s === 200 && (await fetch(base + '/reports/export?t=' + new URL((await call('POST', '/dl-token', { path: '/reports/export' }, LK)).j.url).searchParams.get('t'))).status === 403, 'buyer cannot export Excel');
 
   console.log('changing codes renumbers farmers');

@@ -615,6 +615,28 @@ async function buildSummary(user, query) {
 }
 app.get('/api/reports/summary', ah(async (req, res) => res.json(await buildSummary(req.user, req.query))));
 
+// Which unit / BCC / village / buyer an Excel download is about (for the heading on top of the sheet).
+// Works upward: a buyer gives his village, a village gives its BCC, a BCC gives its unit.
+async function placeOf(req) {
+  const q = req.query, u = req.user, p = {};
+  const same = (a, b) => String(a) === String(b);
+  // only show a name the caller is allowed to see
+  const mine = (d, kind) => {
+    const id = { unit: d.unitId, bcc: d.bccId, village: d.villageId };
+    id[kind] = d._id;
+    if (u.role === 'superadmin') return true;
+    if (u.role === 'unit_head') return same(id.unit, u.unitId);
+    if (u.role === 'bcc_head') return kind === 'unit' ? same(id.unit, u.unitId) : same(id.bcc, u.bccId);
+    return kind === 'unit' || kind === 'bcc' || same(id.village, u.villageId);
+  };
+  const get = async (Model, id, kind) => { if (!id) return null; const d = await Model.findById(oid(id)); return d && mine(d, kind) ? d : null; };
+  if (q.buyerId) p.buyer = await get(User, q.buyerId, 'buyer');
+  p.village = await get(Village, q.villageId || (p.buyer && p.buyer.villageId) || (u.role === 'buyer' ? u.villageId : null), 'village');
+  p.bcc = await get(Bcc, q.bccId || (p.village && p.village.bccId) || (['bcc_head', 'buyer'].includes(u.role) ? u.bccId : null), 'bcc');
+  p.unit = await get(Unit, q.unitId || (p.bcc && p.bcc.unitId) || (u.role !== 'superadmin' ? u.unitId : null), 'unit');
+  return p;
+}
+
 app.get('/api/reports/export', need('superadmin', 'unit_head', 'bcc_head'), ah(async (req, res) => {
   const q = farmerFilter(req);
   delete q.status; // every status gets its own sheet
@@ -623,11 +645,14 @@ app.get('/api/reports/export', need('superadmin', 'unit_head', 'bcc_head'), ah(a
   const empMatch = { ...S.scopeOf(req.user) };
   for (const k of ['unitId', 'bccId', 'villageId']) if (req.query[k]) empMatch[k] = oid(req.query[k]);
   const [summary, employees] = await Promise.all([buildSummary(req.user, req.query), usersWithCounts(uq, empMatch)]);
-  const buf = await makeExcel({ query: q, summary, employees });
-  // file name: the place that was chosen, e.g. Visakha-Dairy-Narsipatnam-Unit.xlsx (letters and digits only)
+  const place = await placeOf(req);
+  const buf = await makeExcel({ query: q, summary, employees, place });
+  // file name: the place that was chosen, e.g. Visakha-Dairy-kothrur-Village.xlsx (letters and digits only)
   let label = 'All';
-  const pick = [['villageId', Village, 'Village'], ['bccId', Bcc, 'BCC'], ['unitId', Unit, 'Unit']].find(([k]) => req.query[k]);
-  if (pick) { const d = await pick[1].findById(oid(req.query[pick[0]])); if (d) label = `${d.name}-${pick[2]}`; }
+  if (place.buyer) label = `${place.buyer.name}-Buyer`;
+  else if (req.query.villageId && place.village) label = `${place.village.name}-Village`;
+  else if (req.query.bccId && place.bcc) label = `${place.bcc.name}-BCC`;
+  else if (req.query.unitId && place.unit) label = `${place.unit.name}-Unit`;
   const file = 'Visakha-Dairy-' + label.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.xlsx';
   res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').set('Content-Disposition', `attachment; filename="${file}"`).send(buf);
 }));

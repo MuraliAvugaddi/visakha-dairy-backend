@@ -1,5 +1,6 @@
 // excel.js — the Excel download. One workbook, many sheets:
-//   Summary · All farmers · Active · Inactive · Dropout · Employees
+//   All farmers · Active · Inactive · Dropout · Summary · Employees
+// Every farmer sheet starts with a heading: the unit, BCC, village and buyer that were chosen.
 const ExcelJS = require('exceljs');
 const M = require('./models');
 const C = require('./core');
@@ -8,14 +9,42 @@ const { te } = require('./service');
 const BLUE = 'FF1E3CB4';
 const ROLE = { unit_head: 'Unit head', bcc_head: 'BCC head', buyer: 'Village buyer', superadmin: 'Super admin' };
 
-function styleHead(ws) {
-  const r = ws.getRow(1);
+// farmer sheets: 4 title rows on top (name of the place), then the blue column-header row
+const TOP = 4, HEAD = TOP + 1;
+
+function styleHead(ws, at = 1) {
+  const r = ws.getRow(at);
   r.font = { bold: true, color: { argb: 'FFFFFFFF' } };
   r.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BLUE } };
   r.alignment = { vertical: 'middle', wrapText: true };
   r.height = 22;
-  ws.views = [{ state: 'frozen', ySplit: 1 }];
-  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: ws.columns.length } };
+  ws.views = [{ state: 'frozen', ySplit: at }];
+  ws.autoFilter = { from: { row: at, column: 1 }, to: { row: at, column: ws.columns.length } };
+}
+
+const nameCode = d => (d ? `${d.name}${d.code ? ' (' + d.code + ')' : ''}` : '');
+const today = () => { const d = new Date(Date.now() + 5.5 * 3600 * 1000); return [d.getUTCDate(), d.getUTCMonth() + 1, d.getUTCFullYear()].map(n => String(n).padStart(2, '0')).join('-'); };
+
+// the heading on top of a farmer sheet:
+//   Visakha Dairy · Farmers list (Active)
+//   Unit: Narsipatanam (6)  ·  BCC: thadava (7)  ·  Village: kothrur (200)  ·  Buyer: ramana
+//   Downloaded: 25-12-2026  ·  Farmers: 2
+function farmerSheet(wb, title, place) {
+  const ws = wb.addWorksheet(title);
+  ws.columns = FARMER_COLS.map(c => ({ key: c.key, width: c.width })); // no header yet: it goes on row HEAD
+  const where = [['Unit', place.unit], ['BCC', place.bcc], ['Village', place.village], ['Buyer', place.buyer]]
+    .filter(([, d]) => d).map(([k, d]) => `${k}: ${k === 'Buyer' ? d.name : nameCode(d)}`).join('   ·   ');
+  const last = FARMER_COLS.length;
+  [[`Visakha Dairy · ${title === 'All farmers' ? 'Farmers list' : 'Farmers list (' + title + ')'}`, 16], [where || 'All units', 13], ['', 11]].forEach(([text, size], i) => {
+    ws.mergeCells(i + 1, 1, i + 1, last);
+    const c = ws.getCell(i + 1, 1);
+    c.value = text;
+    c.font = { bold: true, size, color: { argb: i === 2 ? 'FF555555' : BLUE } };
+  });
+  ws.getRow(1).height = 24;
+  ws.getRow(HEAD).values = FARMER_COLS.map(c => c.header);
+  styleHead(ws, HEAD);
+  return ws;
 }
 
 const FARMER_COLS = [
@@ -28,9 +57,15 @@ const FARMER_COLS = [
 ];
 
 // query: a mongo filter for the farmers (status is ignored: every status gets its own sheet)
-async function makeExcel({ query, summary, employees }) {
+// place: { unit, bcc, village, buyer } — what was chosen, printed on top of every farmer sheet
+async function makeExcel({ query, summary, employees, place = {} }) {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Visakha Dairy';
+
+  // farmer sheets FIRST, so the file opens on the farmer names
+  const sheets = {
+    all: farmerSheet(wb, 'All farmers', place), active: farmerSheet(wb, 'Active', place), inactive: farmerSheet(wb, 'Inactive', place), dropout: farmerSheet(wb, 'Dropout', place),
+  };
 
   const s = wb.addWorksheet('Summary');
   s.columns = [{ header: 'Name', key: 'name', width: 28 }, { header: 'పేరు', key: 'nameTe', width: 28 }, { header: 'Code', key: 'code', width: 8 }, { header: 'Total farmers', key: 'total', width: 14 }, { header: 'Active', key: 'active', width: 10 }, { header: 'Inactive', key: 'inactive', width: 10 }, { header: 'Dropout', key: 'dropout', width: 10 }, { header: 'Transferred (ever)', key: 'transferred', width: 18 }];
@@ -38,10 +73,6 @@ async function makeExcel({ query, summary, employees }) {
   const t = s.addRow({ name: 'TOTAL', ...summary.totals }); t.font = { bold: true };
   styleHead(s);
 
-  const sheets = {
-    all: wb.addWorksheet('All farmers'), active: wb.addWorksheet('Active'), inactive: wb.addWorksheet('Inactive'), dropout: wb.addWorksheet('Dropout'),
-  };
-  for (const ws of Object.values(sheets)) { ws.columns = FARMER_COLS.map(c => ({ ...c })); styleHead(ws); }
 
   const [units, bccs, villages, users] = await Promise.all([M.Unit.find(), M.Bcc.find(), M.Village.find(), M.User.find({ role: 'buyer' })]);
   const map = l => new Map(l.map(d => [String(d._id), d]));
@@ -58,6 +89,10 @@ async function makeExcel({ query, summary, employees }) {
     };
     sheets.all.addRow({ ...row, sno: ++sn.all });
     if (sheets[f.status]) sheets[f.status].addRow({ ...row, sno: ++sn[f.status] });
+  }
+  for (const [k, ws] of Object.entries(sheets)) {
+    ws.getCell(3, 1).value = `Downloaded: ${today()}   ·   Farmers: ${sn[k]}` + (k === 'all' ? `   (Active ${sn.active} · Inactive ${sn.inactive} · Dropout ${sn.dropout})` : '');
+    if (!sn[k]) ws.addRow({ name: 'No farmers' });
   }
 
   const es = wb.addWorksheet('Employees');
