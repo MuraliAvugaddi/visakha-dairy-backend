@@ -1,0 +1,21 @@
+{
+  "name": "visakha-dairy-farmer-manager",
+  "version": "1.0.0",
+  "private": true,
+  "main": "server.js",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js",
+    "demo": "node --env-file-if-exists=.env scripts/demo.js",
+    "test": "node --env-file-if-exists=.env test/api.test.js"
+  },
+  "dependencies": {
+    "bwip-js": "^4.5.1",
+    "cors": "^2.8.6",
+    "exceljs": "^4.4.0",
+    "express": "^5.1.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.0.0",
+    "pdfkit": "^0.17.1"
+  }
+}
